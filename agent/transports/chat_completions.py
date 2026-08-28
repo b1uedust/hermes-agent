@@ -27,6 +27,39 @@ from agent.prompt_builder import DEVELOPER_ROLE_MODELS
 from agent.transports.base import ProviderTransport
 from agent.transports.types import NormalizedResponse, ToolCall, Usage
 
+_OUTPUT_CAP_CLAMP_REASON = "output_cap_clamp"
+
+
+def _coerce_positive_int(value: Any) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0:
+        return None
+    return parsed
+
+
+def _enforce_output_cap_clamp(api_kwargs: dict[str, Any], params: dict[str, Any]) -> None:
+    """Keep output-cap retries from re-expanding after the server rejected them."""
+    if params.get("ephemeral_max_output_tokens_reason") != _OUTPUT_CAP_CLAMP_REASON:
+        return
+
+    clamp_to = _coerce_positive_int(params.get("ephemeral_max_output_tokens"))
+    user_max = _coerce_positive_int(params.get("max_tokens"))
+    if user_max is not None:
+        clamp_to = user_max if clamp_to is None else min(clamp_to, user_max)
+    if clamp_to is None:
+        return
+
+    api_kwargs.pop("max_tokens", None)
+    api_kwargs.pop("max_completion_tokens", None)
+    max_tokens_fn = params.get("max_tokens_param_fn")
+    if max_tokens_fn:
+        api_kwargs.update(max_tokens_fn(clamp_to))
+    else:
+        api_kwargs["max_tokens"] = clamp_to
+
 
 def _static_prompt_instructions(messages: list[dict[str, Any]]) -> str:
     """Return the stable system/developer prefix used for cache routing.
@@ -700,6 +733,7 @@ class ChatCompletionsTransport(ProviderTransport):
         overrides = params.get("request_overrides")
         if overrides:
             api_kwargs.update(overrides)
+        _enforce_output_cap_clamp(api_kwargs, params)
 
         _add_prompt_cache_key(
             api_kwargs,
@@ -840,6 +874,7 @@ class ChatCompletionsTransport(ProviderTransport):
                     extra_body.update(v)
                 else:
                     api_kwargs[k] = v
+        _enforce_output_cap_clamp(api_kwargs, params)
 
         if extra_body:
             # Native Gemini (generativelanguage.googleapis.com, non-/openai)

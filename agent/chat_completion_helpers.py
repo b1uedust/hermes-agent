@@ -1829,6 +1829,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
         ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
         if ephemeral_out is not None:
             agent._ephemeral_max_output_tokens = None  # consume immediately
+            agent._ephemeral_max_output_tokens_reason = None
         anthropic_kwargs = _transport.build_kwargs(
             model=agent.model,
             messages=anthropic_messages,
@@ -2018,8 +2019,10 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
 
     if _profile:
         _ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
+        _ephemeral_reason = getattr(agent, "_ephemeral_max_output_tokens_reason", None)
         if _ephemeral_out is not None:
             agent._ephemeral_max_output_tokens = None
+            agent._ephemeral_max_output_tokens_reason = None
 
         # Strip image parts for non-vision models that have provider profiles
         # (e.g. DeepSeek, Kimi). The legacy path below already does this, but
@@ -2034,6 +2037,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
             timeout=agent._resolved_api_call_timeout(),
             max_tokens=agent.max_tokens,
             ephemeral_max_output_tokens=_ephemeral_out,
+            ephemeral_max_output_tokens_reason=_ephemeral_reason,
             max_tokens_param_fn=agent._max_tokens_param,
             reasoning_config=agent.reasoning_config,
             request_overrides=agent.request_overrides,
@@ -2053,8 +2057,10 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
     # Reached only when get_provider_profile() returns None — i.e. a
     # completely unknown provider not in providers/ registry.
     _ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
+    _ephemeral_reason = getattr(agent, "_ephemeral_max_output_tokens_reason", None)
     if _ephemeral_out is not None:
         agent._ephemeral_max_output_tokens = None
+        agent._ephemeral_max_output_tokens_reason = None
 
     # Strip image parts for non-vision models (no-op when vision-capable).
     _msgs_for_chat = agent._prepare_messages_for_non_vision_model(api_messages)
@@ -2067,6 +2073,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
         timeout=agent._resolved_api_call_timeout(),
         max_tokens=agent.max_tokens,
         ephemeral_max_output_tokens=_ephemeral_out,
+        ephemeral_max_output_tokens_reason=_ephemeral_reason,
         max_tokens_param_fn=agent._max_tokens_param,
         reasoning_config=agent.reasoning_config,
         request_overrides=agent.request_overrides,

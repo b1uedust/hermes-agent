@@ -957,6 +957,8 @@ def init_agent(
     
     # Model response configuration
     agent.max_tokens = max_tokens  # None = use model default
+    agent._ephemeral_max_output_tokens = None
+    agent._ephemeral_max_output_tokens_reason = None
     agent.reasoning_config = reasoning_config  # None = use default (medium for OpenRouter)
     # Per-provider reasoning_content echo opt-in (see _reasoning_echo_opt_in).
     # Read once at init; switch_model / try_activate_fallback / restore
