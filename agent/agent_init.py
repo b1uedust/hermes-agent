@@ -814,10 +814,9 @@ def init_agent(
     # providers have exceptions (for example Copilot's gpt-5-mini still
     # uses chat completions). Also auto-upgrade for direct OpenAI URLs
     # (api.openai.com) since all newer tool-calling models prefer
-    # Responses there. ACP runtimes are excluded: an ACP client handles
-    # its own routing and does not implement the Responses API surface.
-    # Keyed on the `acp://` scheme, not one vendor, so every ACP client
-    # is covered.
+    # Responses there. ACP runtimes are excluded: CopilotACPClient
+    # handles its own routing and does not implement the Responses API
+    # surface.
     # When api_mode was explicitly provided, respect it — the user
     # knows what their endpoint supports (#10473).
     # Exception: Azure OpenAI serves gpt-5.x on /chat/completions and
@@ -827,7 +826,7 @@ def init_agent(
         api_mode is None
         and agent.api_mode == "chat_completions"
         and agent.provider != "copilot-acp"
-        and not str(agent.base_url or "").lower().startswith("acp://")
+        and not str(agent.base_url or "").lower().startswith("acp://copilot")
         and not str(agent.base_url or "").lower().startswith("acp+tcp://")
         and not agent._is_azure_openai_url()
         and (
@@ -957,6 +956,8 @@ def init_agent(
     
     # Model response configuration
     agent.max_tokens = max_tokens  # None = use model default
+    agent._ephemeral_max_output_tokens = None
+    agent._ephemeral_max_output_tokens_reason = None
     agent.reasoning_config = reasoning_config  # None = use default (medium for OpenRouter)
     # Per-provider reasoning_content echo opt-in (see _reasoning_echo_opt_in).
     # Read once at init; switch_model / try_activate_fallback / restore
@@ -2147,15 +2148,11 @@ def init_agent(
     compression_enabled = str(_compression_cfg.get("enabled", True)).lower() in {"true", "1", "yes"}
     compression_target_ratio = float(_compression_cfg.get("target_ratio", 0.20))
     compression_protect_last = int(_compression_cfg.get("protect_last_n", 20))
-    # Tail retention mode (compression.tail_mode). "lean" (default) keeps a
-    # clamped 2.5%/10K-25K verbatim tail with recovery-pointer machinery —
-    # continuity rides the upgraded summary (digests, anchor index, verbatim
-    # user messages, session_search pointers; recall-eval'd, see
-    # evals/compaction/results/). "legacy" restores the pre-#87326
-    # 0.20*threshold verbatim tail, which on big-window/raised-threshold
-    # setups hoards 100-240K tokens per compaction. Unknown values fall back
-    # to lean inside the compressor.
-    compression_tail_mode = str(_compression_cfg.get("tail_mode", "lean")).strip().lower()
+    # Tail retention mode (compression.tail_mode). "legacy" (default) keeps
+    # the 0.20*window verbatim tail; "lean" switches to the clamped
+    # 2.5%/10K-25K tail with recovery-pointer machinery (#87326). Unknown
+    # values fall back to legacy inside the compressor.
+    compression_tail_mode = str(_compression_cfg.get("tail_mode", "legacy")).strip().lower()
     # Minimum REAL (actionable) user messages guaranteed to survive in the
     # uncompressed tail (compression.min_tail_user_messages).  Default 1
     # preserves current behavior exactly — the existing single-user tail

@@ -513,9 +513,15 @@ def estimate_request_context_tokens(api_payload: Any) -> int:
 
 
 def _is_openai_codex_backend(agent) -> bool:
-    from agent.codex_responses_adapter import classify_responses_route
-
-    return classify_responses_route(agent).is_codex_backend
+    base_url_lower = str(getattr(agent, "_base_url_lower", "") or "")
+    base_url_hostname = str(getattr(agent, "_base_url_hostname", "") or "")
+    return (
+        getattr(agent, "provider", None) == "openai-codex"
+        or (
+            base_url_hostname == "chatgpt.com"
+            and "/backend-api/codex" in base_url_lower
+        )
+    )
 
 
 def openai_codex_stale_timeout_floor(est_tokens: int) -> float:
@@ -1829,6 +1835,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
         ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
         if ephemeral_out is not None:
             agent._ephemeral_max_output_tokens = None  # consume immediately
+            agent._ephemeral_max_output_tokens_reason = None
         anthropic_kwargs = _transport.build_kwargs(
             model=agent.model,
             messages=anthropic_messages,
@@ -1872,11 +1879,18 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
 
     if agent.api_mode == "codex_responses":
         _ct = agent._get_transport()
-        from agent.codex_responses_adapter import classify_responses_route
-
-        is_codex_backend, is_xai_responses, is_github_responses = (
-            classify_responses_route(agent)
+        is_github_responses = (
+            base_url_host_matches(agent.base_url, "models.github.ai")
+            or base_url_host_matches(agent.base_url, "githubcopilot.com")
         )
+        is_codex_backend = (
+            agent.provider == "openai-codex"
+            or (
+                agent._base_url_hostname == "chatgpt.com"
+                and "/backend-api/codex" in agent._base_url_lower
+            )
+        )
+        is_xai_responses = agent.provider in {"xai", "xai-oauth"} or agent._base_url_hostname == "api.x.ai"
         _msgs_for_codex = agent._prepare_messages_for_non_vision_model(api_messages)
 
         # Native server-side compaction (gpt-5.6 on direct OpenAI API /
@@ -2018,8 +2032,10 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
 
     if _profile:
         _ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
+        _ephemeral_reason = getattr(agent, "_ephemeral_max_output_tokens_reason", None)
         if _ephemeral_out is not None:
             agent._ephemeral_max_output_tokens = None
+            agent._ephemeral_max_output_tokens_reason = None
 
         # Strip image parts for non-vision models that have provider profiles
         # (e.g. DeepSeek, Kimi). The legacy path below already does this, but
@@ -2034,6 +2050,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
             timeout=agent._resolved_api_call_timeout(),
             max_tokens=agent.max_tokens,
             ephemeral_max_output_tokens=_ephemeral_out,
+            ephemeral_max_output_tokens_reason=_ephemeral_reason,
             max_tokens_param_fn=agent._max_tokens_param,
             reasoning_config=agent.reasoning_config,
             request_overrides=agent.request_overrides,
@@ -2053,8 +2070,10 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
     # Reached only when get_provider_profile() returns None — i.e. a
     # completely unknown provider not in providers/ registry.
     _ephemeral_out = getattr(agent, "_ephemeral_max_output_tokens", None)
+    _ephemeral_reason = getattr(agent, "_ephemeral_max_output_tokens_reason", None)
     if _ephemeral_out is not None:
         agent._ephemeral_max_output_tokens = None
+        agent._ephemeral_max_output_tokens_reason = None
 
     # Strip image parts for non-vision models (no-op when vision-capable).
     _msgs_for_chat = agent._prepare_messages_for_non_vision_model(api_messages)
@@ -2067,6 +2086,7 @@ def build_api_kwargs(agent, api_messages: list, tools_for_api: list | None = Non
         timeout=agent._resolved_api_call_timeout(),
         max_tokens=agent.max_tokens,
         ephemeral_max_output_tokens=_ephemeral_out,
+        ephemeral_max_output_tokens_reason=_ephemeral_reason,
         max_tokens_param_fn=agent._max_tokens_param,
         reasoning_config=agent.reasoning_config,
         request_overrides=agent.request_overrides,
